@@ -10,6 +10,11 @@ It uses:
 
 No API key is required.
 
+Optional Google traffic provider for South Bank commute:
+
+- `TRAFFIC_PROVIDER=osrm` (default) or `TRAFFIC_PROVIDER=google`
+- `GOOGLE_MAPS_API_KEY=...` (required for `google` provider)
+
 ## Run locally
 
 ```bash
@@ -48,6 +53,12 @@ Then open: `http://127.0.0.1:8000`
 ## API
 
 - `GET /api/arrivals`
+- `GET /api/southbank-traffic`
+
+## Pages
+
+- `/` Central station arrivals dashboard
+- `/southbank` Commute card and map from Calamvale Marketplace to South Bank Parklands Car Park
 
 Example response:
 
@@ -85,3 +96,4 @@ Example response:
 - Filtering is based on trips where stop sequence has `Central` before `Altandi`.
 - A train may have no `vehicle_position` if no current position is published for that trip.
 - `altandi_estimated_arrival` uses realtime downstream stop updates when available, otherwise a schedule-based offset estimate.
+- South Bank commute traffic refreshes every 10 minutes and is cached server-side for 10 minutes.

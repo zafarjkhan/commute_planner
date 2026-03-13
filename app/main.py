@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import os
 import threading
 import time
 import zipfile
@@ -24,6 +25,17 @@ GTFS_RT_RAIL_URL = "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpd
 GTFS_RT_RAIL_VP_URL = (
     "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Rail"
 )
+OSRM_ROUTE_URL = "https://router.project-osrm.org/route/v1/driving/{start};{end}"
+GOOGLE_DIRECTIONS_URL = "https://maps.googleapis.com/maps/api/directions/json"
+
+CALAMVALE_MARKETPLACE_NAME = "Calamvale Marketplace"
+CALAMVALE_MARKETPLACE_COORDS = (-27.6130753, 153.0534710)
+SOUTHBANK_CAR_PARK_NAME = "South Bank Parklands Car Park"
+SOUTHBANK_CAR_PARK_COORDS = (-27.4789357, 153.0223862)
+
+TRAFFIC_PROVIDER = os.getenv("TRAFFIC_PROVIDER", "osrm").strip().lower()
+GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
+TRAFFIC_CACHE_TTL_SECONDS = 600
 
 DATA_DIR = Path("data")
 STATIC_ZIP = DATA_DIR / "SEQ_GTFS.zip"
@@ -51,6 +63,8 @@ class ArrivalsStore:
         self._trips: dict[str, TripMeta] = {}
         self._central_stop_ids: set[str] = set()
         self._last_refresh: datetime | None = None
+        self._southbank_cache: dict[str, object] | None = None
+        self._southbank_cache_epoch: int = 0
         self._session = requests.Session()
 
     def bootstrap(self) -> None:
@@ -216,12 +230,12 @@ class ArrivalsStore:
             trip_index = dict(self._trips)
 
         now_epoch = int(time.time())
-        feed = gtfs_realtime_pb2.FeedMessage()
+        feed = gtfs_realtime_pb2.FeedMessage()  # type: ignore[attr-defined]
         resp = self._session.get(GTFS_RT_RAIL_URL, timeout=30)
         resp.raise_for_status()
         feed.ParseFromString(resp.content)
 
-        vp_feed = gtfs_realtime_pb2.FeedMessage()
+        vp_feed = gtfs_realtime_pb2.FeedMessage()  # type: ignore[attr-defined]
         vp_resp = self._session.get(GTFS_RT_RAIL_VP_URL, timeout=30)
         vp_resp.raise_for_status()
         vp_feed.ParseFromString(vp_resp.content)
@@ -342,6 +356,142 @@ class ArrivalsStore:
             "arrivals": top,
         }
 
+    def get_southbank_commute(self) -> dict[str, object]:
+        now_epoch = int(time.time())
+        with self._lock:
+            if not self._ready:
+                return {
+                    "ok": False,
+                    "error": self._error or "Service still initializing",
+                }
+            cached = self._southbank_cache
+            cache_age = now_epoch - self._southbank_cache_epoch
+            if cached is not None and cache_age < TRAFFIC_CACHE_TTL_SECONDS:
+                return cached
+
+        origin_lat, origin_lon = CALAMVALE_MARKETPLACE_COORDS
+        dest_lat, dest_lon = SOUTHBANK_CAR_PARK_COORDS
+        provider = TRAFFIC_PROVIDER if TRAFFIC_PROVIDER in {"osrm", "google"} else "osrm"
+
+        if provider == "google" and GOOGLE_MAPS_API_KEY:
+            payload = self._southbank_google(origin_lat, origin_lon, dest_lat, dest_lon)
+        else:
+            payload = self._southbank_osrm(origin_lat, origin_lon, dest_lat, dest_lon)
+
+        if payload.get("ok"):
+            payload["google_maps_embed_url"] = (
+                "https://www.google.com/maps?output=embed&dirflg=d"
+                f"&saddr={origin_lat:.6f},{origin_lon:.6f}"
+                f"&daddr={dest_lat:.6f},{dest_lon:.6f}"
+            )
+
+        with self._lock:
+            if payload.get("ok"):
+                self._southbank_cache = payload
+                self._southbank_cache_epoch = now_epoch
+
+        return payload
+
+    def _southbank_osrm(
+        self, origin_lat: float, origin_lon: float, dest_lat: float, dest_lon: float
+    ) -> dict[str, object]:
+        start = f"{origin_lon:.6f},{origin_lat:.6f}"
+        end = f"{dest_lon:.6f},{dest_lat:.6f}"
+        response = self._session.get(
+            OSRM_ROUTE_URL.format(start=start, end=end),
+            params={"overview": "false", "alternatives": "false", "steps": "false"},
+            timeout=20,
+        )
+        response.raise_for_status()
+        body = response.json()
+        routes = body.get("routes", [])
+        if not routes:
+            return {"ok": False, "error": "No driving route found"}
+
+        route = routes[0]
+        distance_m = float(route.get("distance", 0.0))
+        duration_s = float(route.get("duration", 0.0))
+        if distance_m <= 0 or duration_s <= 0:
+            return {"ok": False, "error": "Routing service returned invalid route values"}
+
+        avg_speed_kmh = (distance_m / 1000) / (duration_s / 3600)
+        if avg_speed_kmh < 22:
+            status = "Heavy"
+        elif avg_speed_kmh < 35:
+            status = "Moderate"
+        else:
+            status = "Light"
+
+        return {
+            "ok": True,
+            "provider": "osrm",
+            "generated_at": datetime.now(tz=BRISBANE_TZ).isoformat(),
+            "from": CALAMVALE_MARKETPLACE_NAME,
+            "to": SOUTHBANK_CAR_PARK_NAME,
+            "driving_time_minutes": int(round(duration_s / 60)),
+            "distance_km": round(distance_m / 1000, 1),
+            "average_speed_kmh": round(avg_speed_kmh, 1),
+            "traffic_status": status,
+            "note": "Traffic status is estimated using route speed.",
+        }
+
+    def _southbank_google(
+        self, origin_lat: float, origin_lon: float, dest_lat: float, dest_lon: float
+    ) -> dict[str, object]:
+        response = self._session.get(
+            GOOGLE_DIRECTIONS_URL,
+            params={
+                "origin": f"{origin_lat:.6f},{origin_lon:.6f}",
+                "destination": f"{dest_lat:.6f},{dest_lon:.6f}",
+                "departure_time": "now",
+                "traffic_model": "best_guess",
+                "key": GOOGLE_MAPS_API_KEY,
+            },
+            timeout=20,
+        )
+        response.raise_for_status()
+        body = response.json()
+        if body.get("status") != "OK":
+            return {
+                "ok": False,
+                "error": f"Google Directions error: {body.get('status', 'Unknown')}",
+            }
+
+        routes = body.get("routes", [])
+        if not routes or not routes[0].get("legs"):
+            return {"ok": False, "error": "No route legs returned by Google Directions"}
+
+        leg = routes[0]["legs"][0]
+        distance_m = float(leg.get("distance", {}).get("value", 0.0))
+        freeflow_s = float(leg.get("duration", {}).get("value", 0.0))
+        traffic_s = float(leg.get("duration_in_traffic", {}).get("value", freeflow_s))
+        if distance_m <= 0 or freeflow_s <= 0 or traffic_s <= 0:
+            return {"ok": False, "error": "Google Directions returned invalid route values"}
+
+        congestion_ratio = traffic_s / freeflow_s
+        if congestion_ratio >= 1.35:
+            status = "Heavy"
+        elif congestion_ratio >= 1.15:
+            status = "Moderate"
+        else:
+            status = "Light"
+
+        avg_speed_kmh = (distance_m / 1000) / (traffic_s / 3600)
+        return {
+            "ok": True,
+            "provider": "google",
+            "generated_at": datetime.now(tz=BRISBANE_TZ).isoformat(),
+            "from": CALAMVALE_MARKETPLACE_NAME,
+            "to": SOUTHBANK_CAR_PARK_NAME,
+            "driving_time_minutes": int(round(traffic_s / 60)),
+            "distance_km": round(distance_m / 1000, 1),
+            "average_speed_kmh": round(avg_speed_kmh, 1),
+            "traffic_status": status,
+            "traffic_multiplier": round(congestion_ratio, 2),
+            "congestion_delay_minutes": int(round((traffic_s - freeflow_s) / 60)),
+            "note": "Traffic congestion is based on Google live duration_in_traffic.",
+        }
+
 
 app = FastAPI(title="Central to Gold Coast Arrivals")
 templates = Jinja2Templates(directory="templates")
@@ -358,6 +508,11 @@ def index(request: Request):
     return templates.TemplateResponse("index.html", {"request": request})
 
 
+@app.get("/southbank")
+def southbank(request: Request):
+    return templates.TemplateResponse("southbank.html", {"request": request})
+
+
 @app.get("/api/arrivals")
 def arrivals():
     try:
@@ -365,3 +520,13 @@ def arrivals():
         return JSONResponse(payload)
     except Exception as exc:  # pragma: no cover
         return JSONResponse({"ok": False, "error": str(exc), "arrivals": []}, 500)
+
+
+@app.get("/api/southbank-traffic")
+def southbank_traffic():
+    try:
+        payload = store.get_southbank_commute()
+        status = 200 if payload.get("ok") else 503
+        return JSONResponse(payload, status)
+    except Exception as exc:  # pragma: no cover
+        return JSONResponse({"ok": False, "error": str(exc)}, 500)

@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Calamvale to South Bank Commute</title>
+    <style>
+      :root {
+        --bg: #f6f8fb;
+        --card: #ffffff;
+        --ink: #0f2234;
+        --muted: #5a6f82;
+        --brand: #007a87;
+        --brand-dark: #00535c;
+        --brand-soft: #e7f4f5;
+        --line: #dce4ec;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+        color: var(--ink);
+        background: var(--bg);
+      }
+
+      .topbar {
+        background: linear-gradient(120deg, var(--brand-dark), var(--brand));
+        color: #fff;
+        padding: 12px 18px;
+        font-weight: 700;
+      }
+
+      .topbar-title {
+        font-size: 1.05rem;
+      }
+
+      .topbar-switcher {
+        margin-top: 10px;
+      }
+
+      .topbar-select {
+        border: 1px solid rgba(255, 255, 255, 0.4);
+        background: rgba(255, 255, 255, 0.12);
+        color: #fff;
+        border-radius: 6px;
+        padding: 6px 10px;
+        font: inherit;
+        font-weight: 500;
+      }
+
+      .topbar-select option {
+        color: #0f2234;
+        background: #fff;
+      }
+
+      .wrap {
+        max-width: 1100px;
+        margin: 26px auto 40px;
+        padding: 0 18px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(1.8rem, 3.2vw, 2.5rem);
+      }
+
+      .sub {
+        margin-top: 8px;
+        color: var(--muted);
+      }
+
+      .panel {
+        background: var(--card);
+        border-radius: 10px;
+        box-shadow: 0 2px 7px rgba(16, 36, 59, 0.08);
+        border: 1px solid var(--line);
+        margin-top: 18px;
+        overflow: hidden;
+      }
+
+      .traffic-head {
+        background: var(--brand-soft);
+        color: var(--brand-dark);
+        font-weight: 600;
+        font-size: 0.88rem;
+        border-bottom: 1px solid var(--line);
+        padding: 14px 16px;
+        white-space: nowrap;
+      }
+
+      .traffic {
+        margin-top: 14px;
+        display: grid;
+        grid-template-columns: 1.2fr 1fr 1fr 1fr;
+        gap: 10px;
+        padding: 14px 16px;
+      }
+
+      .traffic-item {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 12px;
+      }
+
+      .traffic-label {
+        font-size: 0.78rem;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+      }
+
+      .traffic-value {
+        margin-top: 4px;
+        font-size: 1.05rem;
+        font-weight: 700;
+      }
+
+      .badge {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 0.82rem;
+        font-weight: 700;
+      }
+
+      .badge.light {
+        background: #e8f7ef;
+        color: #197a57;
+      }
+
+      .badge.moderate {
+        background: #fff3d9;
+        color: #8b5d00;
+      }
+
+      .badge.heavy {
+        background: #ffe5e5;
+        color: #9a1f1f;
+      }
+
+      .status {
+        margin-top: 12px;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+
+      .map-wrap {
+        padding: 14px 16px 16px;
+      }
+
+      .map-frame {
+        width: 100%;
+        height: 420px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+
+      @media (max-width: 700px) {
+        .traffic {
+          grid-template-columns: 1fr;
+        }
+
+        .traffic-head {
+          white-space: normal;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="topbar">
+      <div class="topbar-title">Commute Dashboard</div>
+      <div class="topbar-switcher">
+        <select id="page-switcher" class="topbar-select" aria-label="Select dashboard page">
+          <option value="/">Train Dashboard</option>
+          <option value="/southbank" selected>Drive to Run Club</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="wrap">
+      <h1>Calamvale to South Bank</h1>
+      <p class="sub">Commute to South Bank Parklands Car Park</p>
+
+      <section class="panel" aria-label="South Bank road traffic">
+        <div class="traffic-head">Road traffic from Calamvale Marketplace to South Bank Parklands Car Park</div>
+        <div class="traffic">
+          <div class="traffic-item">
+            <div class="traffic-label">Driving time</div>
+            <div class="traffic-value" id="traffic-time">-</div>
+          </div>
+          <div class="traffic-item">
+            <div class="traffic-label">Distance</div>
+            <div class="traffic-value" id="traffic-distance">-</div>
+          </div>
+          <div class="traffic-item">
+            <div class="traffic-label">Traffic status</div>
+            <div class="traffic-value" id="traffic-status">-</div>
+          </div>
+          <div class="traffic-item">
+            <div class="traffic-label">Average speed</div>
+            <div class="traffic-value" id="traffic-speed">-</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="status" id="traffic-note">Loading traffic...</div>
+
+      <section class="panel" aria-label="Google maps route">
+        <div class="traffic-head">Google Maps route</div>
+        <div class="map-wrap">
+          <iframe id="route-map" class="map-frame" title="Google Maps route" loading="lazy"></iframe>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      const trafficTime = document.getElementById("traffic-time");
+      const trafficDistance = document.getElementById("traffic-distance");
+      const trafficStatus = document.getElementById("traffic-status");
+      const trafficSpeed = document.getElementById("traffic-speed");
+      const trafficNote = document.getElementById("traffic-note");
+      const routeMap = document.getElementById("route-map");
+
+      function renderTraffic(data) {
+        if (!data || !data.ok) {
+          trafficTime.textContent = "-";
+          trafficDistance.textContent = "-";
+          trafficStatus.textContent = "-";
+          trafficSpeed.textContent = "-";
+          trafficNote.textContent = `Traffic unavailable: ${data?.error || "Unknown error"}`;
+          return;
+        }
+
+        trafficTime.textContent = `${data.driving_time_minutes} min`;
+        trafficDistance.textContent = `${data.distance_km} km`;
+        const status = (data.traffic_status || "Unknown").toLowerCase();
+        trafficStatus.innerHTML = `<span class="badge ${status}">${data.traffic_status}</span>`;
+        trafficSpeed.textContent = `${data.average_speed_kmh} km/h`;
+        if (data.google_maps_embed_url) {
+          routeMap.src = data.google_maps_embed_url;
+        }
+
+        const now = new Date();
+        const next = new Date(now.getTime() + 10 * 60 * 1000);
+        const nowText = now.toLocaleTimeString();
+        const nextText = next.toLocaleTimeString();
+        trafficNote.textContent = `Last refreshed ${nowText} ( Next update at ${nextText} )`;
+      }
+
+      async function refreshTraffic() {
+        try {
+          const response = await fetch("/api/southbank-traffic");
+          const data = await response.json();
+          renderTraffic(data);
+        } catch (err) {
+          renderTraffic({ ok: false, error: String(err) });
+        }
+      }
+
+      refreshTraffic();
+      setInterval(refreshTraffic, 600000);
+
+      document.getElementById("page-switcher").addEventListener("change", (event) => {
+        const target = event.target.value;
+        if (target) {
+          window.location.href = target;
+        }
+      });
+    </script>
+  </body>
+</html>
