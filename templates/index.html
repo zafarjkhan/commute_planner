@@ -92,6 +92,58 @@
         overflow: hidden;
       }
 
+      .traffic {
+        margin-top: 14px;
+        display: grid;
+        grid-template-columns: 1.2fr 1fr 1fr 1fr;
+        gap: 10px;
+        padding: 14px 16px;
+        align-items: center;
+      }
+
+      .traffic-item {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 12px;
+      }
+
+      .traffic-label {
+        font-size: 0.78rem;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+      }
+
+      .traffic-value {
+        margin-top: 4px;
+        font-size: 1.05rem;
+        font-weight: 700;
+      }
+
+      .badge {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 0.82rem;
+        font-weight: 700;
+      }
+
+      .badge.light {
+        background: #e8f7ef;
+        color: #197a57;
+      }
+
+      .badge.moderate {
+        background: #fff3d9;
+        color: #8b5d00;
+      }
+
+      .badge.heavy {
+        background: #ffe5e5;
+        color: #9a1f1f;
+      }
+
       .head,
       .row {
         display: grid;
@@ -107,6 +159,16 @@
         font-weight: 600;
         font-size: 0.88rem;
         border-bottom: 1px solid var(--line);
+      }
+
+      .traffic-head {
+        background: var(--brand-soft);
+        color: var(--brand-dark);
+        font-weight: 600;
+        font-size: 0.88rem;
+        border-bottom: 1px solid var(--line);
+        padding: 14px 16px;
+        white-space: nowrap;
       }
 
       .row {
@@ -206,6 +268,9 @@
       }
 
       @media (max-width: 700px) {
+        .traffic {
+          grid-template-columns: 1fr;
+        }
         .head {
           display: none;
         }
@@ -229,6 +294,29 @@
     <div class="wrap">
       <h1>Central station</h1>
       <p class="sub">Services toward Gold Coast line that stop at Altandi</p>
+
+      <section class="panel" aria-label="Traffic to Calamvale Marketplace">
+        <div class="traffic-head">Road traffic from Altandi station to Calamvale Marketplace</div>
+        <div class="traffic">
+          <div class="traffic-item">
+            <div class="traffic-label">Driving time</div>
+            <div class="traffic-value" id="traffic-time">-</div>
+          </div>
+          <div class="traffic-item">
+            <div class="traffic-label">Distance</div>
+            <div class="traffic-value" id="traffic-distance">-</div>
+          </div>
+          <div class="traffic-item">
+            <div class="traffic-label">Traffic status</div>
+            <div class="traffic-value" id="traffic-status">-</div>
+          </div>
+          <div class="traffic-item">
+            <div class="traffic-label">Average speed</div>
+            <div class="traffic-value" id="traffic-speed">-</div>
+          </div>
+        </div>
+      </section>
+      <div class="status" id="traffic-note">Loading traffic...</div>
 
       <section class="panel">
         <div class="head">
@@ -267,6 +355,11 @@
       const mapTitle = document.getElementById("map-title");
       const mapMeta = document.getElementById("map-meta");
       const closeMapBtn = document.getElementById("close-map");
+      const trafficTime = document.getElementById("traffic-time");
+      const trafficDistance = document.getElementById("traffic-distance");
+      const trafficStatus = document.getElementById("traffic-status");
+      const trafficSpeed = document.getElementById("traffic-speed");
+      const trafficNote = document.getElementById("traffic-note");
       let wideMap = null;
       let wideMarker = null;
       let trainLookup = {};
@@ -282,6 +375,28 @@
             maxZoom: 19,
           }).addTo(wideMap);
         }
+      }
+
+      function renderTraffic(data) {
+        if (!data || !data.ok) {
+          trafficTime.textContent = "-";
+          trafficDistance.textContent = "-";
+          trafficStatus.textContent = "-";
+          trafficSpeed.textContent = "-";
+          trafficNote.textContent = `Traffic unavailable: ${data?.error || "Unknown error"}`;
+          return;
+        }
+
+        trafficTime.textContent = `${data.driving_time_minutes} min`;
+        trafficDistance.textContent = `${data.distance_km} km`;
+        const status = (data.traffic_status || "Unknown").toLowerCase();
+        trafficStatus.innerHTML = `<span class="badge ${status}">${data.traffic_status}</span>`;
+        trafficSpeed.textContent = `${data.average_speed_kmh} km/h`;
+        const now = new Date();
+        const next = new Date(now.getTime() + 10 * 60 * 1000);
+        const nowText = now.toLocaleTimeString();
+        const nextText = next.toLocaleTimeString();
+        trafficNote.textContent = `Last refreshed ${nowText} ( Next update at ${nextText} )`;
       }
 
       function showWideMap(tripId) {
@@ -378,10 +493,11 @@
         selectedTripId = null;
       });
 
-      async function refresh() {
+      async function refreshArrivals() {
         try {
-          const r = await fetch("/api/arrivals");
-          const data = await r.json();
+          const arrivalsResp = await fetch("/api/arrivals");
+          const data = await arrivalsResp.json();
+
           if (!data.ok) {
             status.textContent = `Error: ${data.error || "Unknown error"}`;
             rows.innerHTML = "";
@@ -395,15 +511,20 @@
         }
       }
 
-      refresh();
-      setInterval(refresh, 30000);
-
-      document.getElementById("page-switcher").addEventListener("change", (event) => {
-        const target = event.target.value;
-        if (target) {
-          window.location.href = target;
+      async function refreshTraffic() {
+        try {
+          const trafficResp = await fetch("/api/traffic");
+          const traffic = await trafficResp.json();
+          renderTraffic(traffic);
+        } catch (err) {
+          renderTraffic({ ok: false, error: String(err) });
         }
-      });
+      }
+
+      refreshArrivals();
+      refreshTraffic();
+      setInterval(refreshArrivals, 30000);
+      setInterval(refreshTraffic, 600000);
     </script>
   </body>
 </html>
