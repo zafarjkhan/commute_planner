@@ -10,6 +10,13 @@ It uses:
 
 No API key is required.
 
+Optional Google traffic provider:
+
+- `TRAFFIC_PROVIDER=osrm` (default) or `TRAFFIC_PROVIDER=google`
+- `GOOGLE_MAPS_API_KEY=...` (required when using `google`)
+
+The web UI refreshes train arrivals every 30 seconds and traffic every 10 minutes.
+
 ## Run locally
 
 ```bash
@@ -48,6 +55,22 @@ Then open: `http://127.0.0.1:8000`
 ## API
 
 - `GET /api/arrivals`
+- `GET /api/traffic`
+
+### Google traffic setup (optional)
+
+If you want Google live traffic estimates (`duration_in_traffic`):
+
+1. Enable **Directions API** in Google Maps Platform
+2. Create an API key and restrict it to your app/server IP where possible
+3. Set env vars before starting the app:
+
+```bash
+export TRAFFIC_PROVIDER=google
+export GOOGLE_MAPS_API_KEY="your_key_here"
+```
+
+Without these vars, the app uses OSRM routing by default.
 
 Example response:
 
@@ -85,3 +108,5 @@ Example response:
 - Filtering is based on trips where stop sequence has `Central` before `Altandi`.
 - A train may have no `vehicle_position` if no current position is published for that trip.
 - `altandi_estimated_arrival` uses realtime downstream stop updates when available, otherwise a schedule-based offset estimate.
+- Traffic card uses routing data for Altandi station to Calamvale Marketplace and infers `traffic_status` from route speed.
+- Traffic responses are cached server-side for 10 minutes to reduce API calls and cost.
