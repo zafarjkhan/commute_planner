@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Central → Gold Coast (via Altandi)</title>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin=""
+    />
+    <style>
+      :root {
+        --bg: #f6f8fb;
+        --card: #ffffff;
+        --ink: #0f2234;
+        --muted: #5a6f82;
+        --brand: #007a87;
+        --brand-dark: #00535c;
+        --brand-soft: #e7f4f5;
+        --ok: #0f9a73;
+        --line: #dce4ec;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+        color: var(--ink);
+        background: var(--bg);
+        min-height: 100vh;
+      }
+
+      .topbar {
+        background: linear-gradient(120deg, var(--brand-dark), var(--brand));
+        color: #fff;
+        padding: 14px 18px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+      }
+
+      .wrap {
+        max-width: 1100px;
+        margin: 26px auto 40px;
+        padding: 0 18px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(1.8rem, 3.2vw, 2.5rem);
+        letter-spacing: 0.01em;
+      }
+
+      .sub {
+        margin-top: 8px;
+        color: var(--muted);
+      }
+
+      .panel {
+        background: var(--card);
+        border-radius: 10px;
+        box-shadow: 0 2px 7px rgba(16, 36, 59, 0.08);
+        border: 1px solid var(--line);
+        margin-top: 18px;
+        overflow: hidden;
+      }
+
+      .head,
+      .row {
+        display: grid;
+        grid-template-columns: 1.4fr 0.9fr 0.9fr 0.8fr 1fr 1fr;
+        gap: 10px;
+        padding: 14px 16px;
+        align-items: center;
+      }
+
+      .head {
+        background: var(--brand-soft);
+        color: var(--brand-dark);
+        font-weight: 600;
+        font-size: 0.88rem;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .row {
+        border-top: 1px solid var(--line);
+        animation: fade 350ms ease;
+        background: #fff;
+      }
+
+      .row:nth-child(even) {
+        background: #fcfdff;
+      }
+
+      .mins {
+        display: inline-block;
+        color: var(--ok);
+        font-weight: 800;
+      }
+
+      .tiny {
+        color: var(--muted);
+        font-size: 0.85rem;
+      }
+
+      .status {
+        margin-top: 12px;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+
+      .map-wide {
+        width: 100%;
+        height: 360px;
+        border-radius: 8px;
+        background: #ecf2f7;
+        border: 1px solid var(--line);
+      }
+
+      .map-panel {
+        margin-top: 16px;
+        background: var(--card);
+        border-radius: 10px;
+        box-shadow: 0 2px 7px rgba(16, 36, 59, 0.08);
+        border: 1px solid var(--line);
+        padding: 14px;
+      }
+
+      .map-panel[hidden] {
+        display: none;
+      }
+
+      .map-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 10px;
+      }
+
+      .map-title {
+        font-weight: 600;
+      }
+
+      .btn-link {
+        background: none;
+        border: none;
+        color: var(--brand);
+        cursor: pointer;
+        font: inherit;
+        padding: 0;
+        text-decoration: underline;
+      }
+
+      .btn-close {
+        border: 1px solid #cfdce8;
+        background: #fff;
+        color: var(--ink);
+        border-radius: 8px;
+        padding: 6px 10px;
+        cursor: pointer;
+        font: inherit;
+      }
+
+      .no-map {
+        font-size: 0.85rem;
+        color: var(--muted);
+      }
+
+      @keyframes fade {
+        from {
+          opacity: 0;
+          transform: translateY(4px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @media (max-width: 700px) {
+        .head {
+          display: none;
+        }
+        .row {
+          grid-template-columns: 1fr;
+          gap: 4px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="topbar">Commute Dashboard</div>
+    <div class="wrap">
+      <h1>Central station</h1>
+      <p class="sub">Services toward Gold Coast line that stop at Altandi</p>
+
+      <section class="panel">
+        <div class="head">
+          <div>Destination</div>
+          <div>ETA</div>
+          <div>Scheduled</div>
+          <div>In</div>
+          <div>Altandi ETA</div>
+          <div>Location</div>
+        </div>
+        <div id="rows"></div>
+      </section>
+
+      <div class="status" id="status">Loading live arrivals...</div>
+
+      <section id="map-panel" class="map-panel" hidden>
+        <div class="map-top">
+          <div class="map-title" id="map-title">Train location</div>
+          <button id="close-map" class="btn-close" type="button">Close map</button>
+        </div>
+        <div id="wide-map" class="map-wide"></div>
+        <div class="tiny" id="map-meta"></div>
+      </section>
+    </div>
+
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+      crossorigin=""
+    ></script>
+
+    <script>
+      const rows = document.getElementById("rows");
+      const status = document.getElementById("status");
+      const mapPanel = document.getElementById("map-panel");
+      const mapTitle = document.getElementById("map-title");
+      const mapMeta = document.getElementById("map-meta");
+      const closeMapBtn = document.getElementById("close-map");
+      let wideMap = null;
+      let wideMarker = null;
+      let trainLookup = {};
+      let selectedTripId = null;
+
+      function ensureWideMap() {
+        if (!wideMap) {
+          wideMap = L.map("wide-map", {
+            zoomControl: true,
+            attributionControl: true,
+          }).setView([-27.47, 153.03], 12);
+          L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            maxZoom: 19,
+          }).addTo(wideMap);
+        }
+      }
+
+      function showWideMap(tripId) {
+        const item = trainLookup[tripId];
+        if (!item || !item.vehicle_position) {
+          return;
+        }
+
+        selectedTripId = tripId;
+        const pos = item.vehicle_position;
+        ensureWideMap();
+        mapPanel.hidden = false;
+        mapTitle.textContent = `${item.headsign || "Train"} (${item.trip_id})`;
+        mapMeta.textContent = formatAge(item.position_age_seconds);
+
+        if (wideMarker) {
+          wideMarker.remove();
+        }
+
+        wideMarker = L.marker([pos.lat, pos.lon]).addTo(wideMap);
+        wideMarker.bindPopup(item.headsign || "Train").openPopup();
+        wideMap.setView([pos.lat, pos.lon], 13);
+
+        setTimeout(() => {
+          wideMap.invalidateSize();
+        }, 50);
+      }
+
+      function formatAge(ageSeconds) {
+        if (ageSeconds == null) {
+          return "position time unavailable";
+        }
+        if (ageSeconds < 60) {
+          return `updated ${ageSeconds}s ago`;
+        }
+        const mins = Math.floor(ageSeconds / 60);
+        return `updated ${mins}m ago`;
+      }
+
+      function render(arrivals) {
+        trainLookup = {};
+        rows.innerHTML = "";
+        if (!arrivals.length) {
+          rows.innerHTML = '<div class="row">No upcoming matching trains right now.</div>';
+          return;
+        }
+
+        for (const item of arrivals) {
+          trainLookup[item.trip_id] = item;
+          const pos = item.vehicle_position;
+          const actionHtml =
+            pos && pos.lat != null && pos.lon != null
+              ? `<button class="btn-link" type="button" data-trip-id="${item.trip_id}">View live map</button><div class="tiny">${formatAge(item.position_age_seconds)}</div>`
+              : '<div class="no-map">Location currently unavailable</div>';
+
+          const div = document.createElement("div");
+          div.className = "row";
+          div.innerHTML = `
+            <div>
+              <strong>${item.headsign || "Gold Coast direction"}</strong>
+              <div class="tiny">${item.central_stop} (${item.platform_stop_id})</div>
+            </div>
+            <div>${item.realtime_arrival}</div>
+            <div>${item.scheduled_arrival || "-"}</div>
+            <div><span class="mins">${item.minutes} min</span></div>
+            <div>
+              ${item.altandi_estimated_arrival || "-"}
+              <div class="tiny">${item.altandi_stop || "Altandi station"}</div>
+            </div>
+            <div>${actionHtml}</div>
+          `;
+          rows.appendChild(div);
+        }
+
+        rows.querySelectorAll("button[data-trip-id]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            showWideMap(btn.getAttribute("data-trip-id"));
+          });
+        });
+
+        if (selectedTripId && !mapPanel.hidden) {
+          const selected = trainLookup[selectedTripId];
+          if (selected && selected.vehicle_position) {
+            showWideMap(selectedTripId);
+          } else {
+            mapTitle.textContent = "Train location";
+            mapMeta.textContent = "Selected train is no longer in live position feed.";
+          }
+        }
+      }
+
+      closeMapBtn.addEventListener("click", () => {
+        mapPanel.hidden = true;
+        selectedTripId = null;
+      });
+
+      async function refresh() {
+        try {
+          const r = await fetch("/api/arrivals");
+          const data = await r.json();
+          if (!data.ok) {
+            status.textContent = `Error: ${data.error || "Unknown error"}`;
+            rows.innerHTML = "";
+            return;
+          }
+          render(data.arrivals || []);
+          const now = new Date().toLocaleTimeString();
+          status.textContent = `Last updated ${now} (auto-refresh every 30s)`;
+        } catch (err) {
+          status.textContent = `Error loading arrivals: ${err}`;
+        }
+      }
+
+      refresh();
+      setInterval(refresh, 30000);
+    </script>
+  </body>
+</html>
