@@ -571,6 +571,11 @@ def index(request: Request):
     return templates.TemplateResponse("index.html", {"request": request})
 
 
+@app.get("/southbank")
+def southbank(request: Request):
+    return templates.TemplateResponse("southbank.html", {"request": request})
+
+
 @app.get("/api/arrivals")
 def arrivals():
     try:

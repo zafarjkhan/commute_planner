@@ -38,9 +38,32 @@
       .topbar {
         background: linear-gradient(120deg, var(--brand-dark), var(--brand));
         color: #fff;
-        padding: 14px 18px;
+        padding: 12px 18px;
         font-weight: 700;
         letter-spacing: 0.02em;
+      }
+
+      .topbar-title {
+        font-size: 1.05rem;
+      }
+
+      .topbar-switcher {
+        margin-top: 10px;
+      }
+
+      .topbar-select {
+        border: 1px solid rgba(255, 255, 255, 0.4);
+        background: rgba(255, 255, 255, 0.12);
+        color: #fff;
+        border-radius: 6px;
+        padding: 6px 10px;
+        font: inherit;
+        font-weight: 500;
+      }
+
+      .topbar-select option {
+        color: #0f2234;
+        background: #fff;
       }
 
       .wrap {
@@ -259,7 +282,15 @@
     </style>
   </head>
   <body>
-    <div class="topbar">Commute Dashboard</div>
+    <div class="topbar">
+      <div class="topbar-title">Commute Dashboard</div>
+      <div class="topbar-switcher">
+        <select id="page-switcher" class="topbar-select" aria-label="Select dashboard page">
+          <option value="/" selected>Train Dashboard</option>
+          <option value="/southbank">Drive to Run Club</option>
+        </select>
+      </div>
+    </div>
     <div class="wrap">
       <h1>Central station</h1>
       <p class="sub">Services toward Gold Coast line that stop at Altandi</p>
