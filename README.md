@@ -21,6 +21,30 @@ uvicorn app.main:app --reload
 
 Then open: `http://127.0.0.1:8000`
 
+## Run with Docker
+
+Build image:
+
+```bash
+docker build -t commute-dashboard:latest .
+```
+
+Run container:
+
+```bash
+docker run --rm -p 8000:8000 commute-dashboard:latest
+```
+
+Then open: `http://127.0.0.1:8000`
+
+Or run with Docker Compose:
+
+```bash
+docker compose up --build
+```
+
+Then open: `http://127.0.0.1:8000`
+
 ## API
 
 - `GET /api/arrivals`

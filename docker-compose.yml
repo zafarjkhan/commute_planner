@@ -1,0 +1,9 @@
+services:
+  commute-dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: commute-dashboard:latest
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
