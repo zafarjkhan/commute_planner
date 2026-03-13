@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import os
 import threading
 import time
 import zipfile
@@ -24,6 +25,15 @@ GTFS_RT_RAIL_URL = "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpd
 GTFS_RT_RAIL_VP_URL = (
     "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Rail"
 )
+OSRM_ROUTE_URL = "https://router.project-osrm.org/route/v1/driving/{start};{end}"
+GOOGLE_DIRECTIONS_URL = "https://maps.googleapis.com/maps/api/directions/json"
+
+CALAMVALE_MARKETPLACE_NAME = "Calamvale Marketplace"
+CALAMVALE_MARKETPLACE_COORDS = (-27.6130753, 153.0534710)
+
+TRAFFIC_PROVIDER = os.getenv("TRAFFIC_PROVIDER", "osrm").strip().lower()
+GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
+TRAFFIC_CACHE_TTL_SECONDS = 600
 
 DATA_DIR = Path("data")
 STATIC_ZIP = DATA_DIR / "SEQ_GTFS.zip"
@@ -51,6 +61,9 @@ class ArrivalsStore:
         self._trips: dict[str, TripMeta] = {}
         self._central_stop_ids: set[str] = set()
         self._last_refresh: datetime | None = None
+        self._altandi_coords: tuple[float, float] | None = None
+        self._traffic_cache: dict[str, object] | None = None
+        self._traffic_cache_epoch: int = 0
         self._session = requests.Session()
 
     def bootstrap(self) -> None:
@@ -99,6 +112,18 @@ class ArrivalsStore:
                 central_ids.add(stop_id)
             if normalized.startswith("altandi station"):
                 altandi_ids.add(stop_id)
+                lat = row.get("stop_lat")
+                lon = row.get("stop_lon")
+                if lat and lon:
+                    try:
+                        coords = (float(lat), float(lon))
+                    except ValueError:
+                        coords = None
+                    if coords is not None:
+                        if stop_id == "place_altsta":
+                            self._altandi_coords = coords
+                        elif self._altandi_coords is None:
+                            self._altandi_coords = coords
 
         if not central_ids:
             raise RuntimeError("Could not resolve Central station stop IDs from GTFS")
@@ -216,12 +241,12 @@ class ArrivalsStore:
             trip_index = dict(self._trips)
 
         now_epoch = int(time.time())
-        feed = gtfs_realtime_pb2.FeedMessage()
+        feed = gtfs_realtime_pb2.FeedMessage()  # type: ignore[attr-defined]
         resp = self._session.get(GTFS_RT_RAIL_URL, timeout=30)
         resp.raise_for_status()
         feed.ParseFromString(resp.content)
 
-        vp_feed = gtfs_realtime_pb2.FeedMessage()
+        vp_feed = gtfs_realtime_pb2.FeedMessage()  # type: ignore[attr-defined]
         vp_resp = self._session.get(GTFS_RT_RAIL_VP_URL, timeout=30)
         vp_resp.raise_for_status()
         vp_feed.ParseFromString(vp_resp.content)
@@ -342,6 +367,194 @@ class ArrivalsStore:
             "arrivals": top,
         }
 
+    def get_traffic(self) -> dict[str, object]:
+        now_epoch = int(time.time())
+        with self._lock:
+            if not self._ready:
+                return {
+                    "ok": False,
+                    "error": self._error or "Service still initializing",
+                }
+            origin = self._altandi_coords
+            cached = self._traffic_cache
+            cache_age = now_epoch - self._traffic_cache_epoch
+            if cached is not None and cache_age < TRAFFIC_CACHE_TTL_SECONDS:
+                return cached
+
+        if origin is None:
+            return {
+                "ok": False,
+                "error": "Could not resolve Altandi coordinates from GTFS",
+            }
+
+        origin_lat, origin_lon = origin
+        dest_lat, dest_lon = CALAMVALE_MARKETPLACE_COORDS
+
+        provider = TRAFFIC_PROVIDER if TRAFFIC_PROVIDER in {"osrm", "google"} else "osrm"
+
+        if provider == "google":
+            payload = self._get_traffic_google(
+                origin_lat=origin_lat,
+                origin_lon=origin_lon,
+                dest_lat=dest_lat,
+                dest_lon=dest_lon,
+            )
+        else:
+            payload = self._get_traffic_osrm(
+                origin_lat=origin_lat,
+                origin_lon=origin_lon,
+                dest_lat=dest_lat,
+                dest_lon=dest_lon,
+            )
+
+        with self._lock:
+            if payload.get("ok"):
+                self._traffic_cache = payload
+                self._traffic_cache_epoch = now_epoch
+
+        return payload
+
+    def _get_traffic_osrm(
+        self, origin_lat: float, origin_lon: float, dest_lat: float, dest_lon: float
+    ) -> dict[str, object]:
+
+        start = f"{origin_lon:.6f},{origin_lat:.6f}"
+        end = f"{dest_lon:.6f},{dest_lat:.6f}"
+        url = OSRM_ROUTE_URL.format(start=start, end=end)
+
+        response = self._session.get(
+            url,
+            params={"overview": "false", "alternatives": "false", "steps": "false"},
+            timeout=20,
+        )
+        response.raise_for_status()
+        body = response.json()
+
+        routes = body.get("routes", [])
+        if not routes:
+            return {
+                "ok": False,
+                "error": "No driving route found",
+            }
+
+        route = routes[0]
+        duration_seconds = float(route.get("duration", 0.0))
+        distance_m = float(route.get("distance", 0.0))
+
+        if duration_seconds <= 0 or distance_m <= 0:
+            return {
+                "ok": False,
+                "error": "Routing service returned invalid duration/distance",
+            }
+
+        duration_minutes = round(duration_seconds / 60)
+        distance_km = round(distance_m / 1000, 1)
+        avg_speed_kmh = (distance_m / 1000) / (duration_seconds / 3600)
+
+        if avg_speed_kmh < 22:
+            traffic_status = "Heavy"
+        elif avg_speed_kmh < 35:
+            traffic_status = "Moderate"
+        else:
+            traffic_status = "Light"
+
+        return {
+            "ok": True,
+            "generated_at": datetime.now(tz=BRISBANE_TZ).isoformat(),
+            "provider": "osrm",
+            "from": "Altandi station",
+            "to": CALAMVALE_MARKETPLACE_NAME,
+            "driving_time_minutes": int(duration_minutes),
+            "distance_km": distance_km,
+            "average_speed_kmh": round(avg_speed_kmh, 1),
+            "traffic_status": traffic_status,
+            "note": "Traffic status is inferred from route speed using OSRM routing data.",
+        }
+
+    def _get_traffic_google(
+        self, origin_lat: float, origin_lon: float, dest_lat: float, dest_lon: float
+    ) -> dict[str, object]:
+        if not GOOGLE_MAPS_API_KEY:
+            return {
+                "ok": False,
+                "error": "GOOGLE_MAPS_API_KEY is required when TRAFFIC_PROVIDER=google",
+            }
+
+        response = self._session.get(
+            GOOGLE_DIRECTIONS_URL,
+            params={
+                "origin": f"{origin_lat:.6f},{origin_lon:.6f}",
+                "destination": f"{dest_lat:.6f},{dest_lon:.6f}",
+                "departure_time": "now",
+                "traffic_model": "best_guess",
+                "key": GOOGLE_MAPS_API_KEY,
+            },
+            timeout=20,
+        )
+        response.raise_for_status()
+        body = response.json()
+
+        if body.get("status") != "OK":
+            return {
+                "ok": False,
+                "error": f"Google Directions error: {body.get('status', 'Unknown')}",
+            }
+
+        routes = body.get("routes", [])
+        if not routes:
+            return {
+                "ok": False,
+                "error": "No driving route found",
+            }
+
+        legs = routes[0].get("legs", [])
+        if not legs:
+            return {
+                "ok": False,
+                "error": "No route legs returned from Google Directions",
+            }
+
+        leg = legs[0]
+        distance = leg.get("distance", {})
+        duration = leg.get("duration", {})
+        duration_in_traffic = leg.get("duration_in_traffic", {})
+
+        distance_m = float(distance.get("value", 0.0))
+        duration_seconds = float(duration.get("value", 0.0))
+        traffic_seconds = float(duration_in_traffic.get("value", duration_seconds))
+
+        if distance_m <= 0 or duration_seconds <= 0 or traffic_seconds <= 0:
+            return {
+                "ok": False,
+                "error": "Google Directions returned invalid duration/distance",
+            }
+
+        duration_minutes = round(traffic_seconds / 60)
+        distance_km = round(distance_m / 1000, 1)
+        avg_speed_kmh = (distance_m / 1000) / (traffic_seconds / 3600)
+        congestion_ratio = traffic_seconds / duration_seconds
+
+        if congestion_ratio >= 1.35:
+            traffic_status = "Heavy"
+        elif congestion_ratio >= 1.15:
+            traffic_status = "Moderate"
+        else:
+            traffic_status = "Light"
+
+        return {
+            "ok": True,
+            "generated_at": datetime.now(tz=BRISBANE_TZ).isoformat(),
+            "provider": "google",
+            "from": "Altandi station",
+            "to": CALAMVALE_MARKETPLACE_NAME,
+            "driving_time_minutes": int(duration_minutes),
+            "distance_km": distance_km,
+            "average_speed_kmh": round(avg_speed_kmh, 1),
+            "traffic_status": traffic_status,
+            "traffic_multiplier": round(congestion_ratio, 2),
+            "note": "Traffic status is derived from Google duration_in_traffic versus free-flow duration.",
+        }
+
 
 app = FastAPI(title="Central to Gold Coast Arrivals")
 templates = Jinja2Templates(directory="templates")
@@ -365,3 +578,13 @@ def arrivals():
         return JSONResponse(payload)
     except Exception as exc:  # pragma: no cover
         return JSONResponse({"ok": False, "error": str(exc), "arrivals": []}, 500)
+
+
+@app.get("/api/traffic")
+def traffic():
+    try:
+        payload = store.get_traffic()
+        status = 200 if payload.get("ok") else 503
+        return JSONResponse(payload, status)
+    except Exception as exc:  # pragma: no cover
+        return JSONResponse({"ok": False, "error": str(exc)}, 500)
